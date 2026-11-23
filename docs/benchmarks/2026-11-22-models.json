@@ -1,0 +1,382 @@
+[
+  {
+    "model": "sqlcoder",
+    "strategy": "pg_direct",
+    "question_id": "q01",
+    "category": "conteo",
+    "difficulty": "facil",
+    "original_question": null,
+    "status": "correct",
+    "strict": true,
+    "relaxed": true,
+    "raw_sql": "SELECT COUNT(customer_id) AS total_customers FROM customers;",
+    "final_sql": "SELECT COUNT(customer_id) AS total_customers FROM customers LIMIT 100",
+    "error": null,
+    "error_code": null,
+    "timings_ms": {
+      "generate": 6893.180146000304,
+      "evaluate": 6.392269999196287
+    }
+  },
+  {
+    "model": "sqlcoder",
+    "strategy": "pg_direct",
+    "question_id": "q02",
+    "category": "conteo",
+    "difficulty": "facil",
+    "original_question": null,
+    "status": "wrong",
+    "strict": false,
+    "relaxed": false,
+    "raw_sql": "SELECT invoice_id, customer_id, amount, issued_date, due_date FROM invoices WHERE status = 'overdue'",
+    "final_sql": "SELECT invoice_id, customer_id, amount, issued_date, due_date FROM invoices WHERE status = 'overdue' LIMIT 100",
+    "error": null,
+    "error_code": null,
+    "timings_ms": {
+      "generate": 1248.5629439997865,
+      "evaluate": 7.162768000853248
+    }
+  },
+  {
+    "model": "sqlcoder",
+    "strategy": "pg_direct",
+    "question_id": "q03",
+    "category": "conteo",
+    "difficulty": "facil",
+    "original_question": null,
+    "status": "wrong",
+    "strict": false,
+    "relaxed": false,
+    "raw_sql": "SELECT customers.full_name FROM customers WHERE customers.country = 'Colombia';",
+    "final_sql": "SELECT customers.full_name FROM customers WHERE customers.country = 'Colombia' LIMIT 100",
+    "error": null,
+    "error_code": null,
+    "timings_ms": {
+      "generate": 941.1749319988303,
+      "evaluate": 5.30599499870732
+    }
+  },
+  {
+    "model": "sqlcoder",
+    "strategy": "pg_direct",
+    "question_id": "q04",
+    "category": "agregacion",
+    "difficulty": "facil",
+    "original_question": null,
+    "status": "correct",
+    "strict": true,
+    "relaxed": true,
+    "raw_sql": "SELECT SUM(i.amount) AS total_spent FROM invoices i WHERE i.currency = 'USD';",
+    "final_sql": "SELECT SUM(i.amount) AS total_spent FROM invoices AS i WHERE i.currency = 'USD' LIMIT 100",
+    "error": null,
+    "error_code": null,
+    "timings_ms": {
+      "generate": 1059.6091820007132,
+      "evaluate": 8.599434000643669
+    }
+  },
+  {
+    "model": "sqlcoder",
+    "strategy": "pg_direct",
+    "question_id": "q05",
+    "category": "conteo",
+    "difficulty": "facil",
+    "original_question": 3,
+    "status": "wrong",
+    "strict": false,
+    "relaxed": false,
+    "raw_sql": "SELECT invoice_id, customer_id, amount, issued_date, due_date FROM invoices WHERE status = 'due';",
+    "final_sql": "SELECT invoice_id, customer_id, amount, issued_date, due_date FROM invoices WHERE status = 'due' LIMIT 100",
+    "error": null,
+    "error_code": null,
+    "timings_ms": {
+      "generate": 756.0054340010538,
+      "evaluate": 6.372604999342002
+    }
+  },
+  {
+    "model": "sqlcoder",
+    "strategy": "pg_direct",
+    "question_id": "q06",
+    "category": "fechas",
+    "difficulty": "facil",
+    "original_question": null,
+    "status": "wrong",
+    "strict": false,
+    "relaxed": false,
+    "raw_sql": "SELECT COUNT(*) AS total_facturas FROM invoices WHERE issued_date BETWEEN '2021-07-01' AND '2021-07-31';",
+    "final_sql": "SELECT COUNT(*) AS total_facturas FROM invoices WHERE issued_date BETWEEN '2021-07-01' AND '2021-07-31' LIMIT 100",
+    "error": null,
+    "error_code": null,
+    "timings_ms": {
+      "generate": 1517.3191859994404,
+      "evaluate": 5.926466001255903
+    }
+  },
+  {
+    "model": "sqlcoder",
+    "strategy": "pg_direct",
+    "question_id": "q07",
+    "category": "fechas",
+    "difficulty": "facil",
+    "original_question": null,
+    "status": "wrong",
+    "strict": false,
+    "relaxed": false,
+    "raw_sql": "SELECT invoice_id, customer_id, amount, issued_date, due_date FROM invoices WHERE status = 'overdue' AND date_part('year', issued_date) = 2026 AND date_part('month', issued_date) = 10 AND date_part('day', issued_date) BETWEEN 1 AND 31;",
+    "final_sql": "SELECT invoice_id, customer_id, amount, issued_date, due_date FROM invoices WHERE status = 'overdue' AND EXTRACT(YEAR FROM issued_date) = 2026 AND EXTRACT(MONTH FROM issued_date) = 10 AND EXTRACT(DAY FROM issued_date) BETWEEN 1 AND 31 LIMIT 100",
+    "error": null,
+    "error_code": null,
+    "timings_ms": {
+      "generate": 1943.4797360008815,
+      "evaluate": 8.404842999880202
+    }
+  },
+  {
+    "model": "sqlcoder",
+    "strategy": "pg_direct",
+    "question_id": "q08",
+    "category": "fechas",
+    "difficulty": "media",
+    "original_question": null,
+    "status": "execution_error",
+    "strict": false,
+    "relaxed": false,
+    "raw_sql": "SELECT COUNT(DISTINCT customer_id) AS total_customers FROM customers WHERE creation_date >= '2025-01-01';",
+    "final_sql": "SELECT COUNT(DISTINCT customer_id) AS total_customers FROM customers WHERE creation_date >= '2025-01-01' LIMIT 100",
+    "error": "No se pudo ejecutar la consulta: column \"creation_date\" does not exist\nLINE 1: ...tomer_id) AS total_customers FROM customers WHERE creation_d...\n                                                             ^\n",
+    "error_code": "UndefinedColumn",
+    "timings_ms": {
+      "generate": 1110.8451380005135,
+      "evaluate": 9.516100999462651
+    }
+  },
+  {
+    "model": "sqlcoder",
+    "strategy": "pg_direct",
+    "question_id": "q09",
+    "category": "top-n",
+    "difficulty": "media",
+    "original_question": 2,
+    "status": "correct",
+    "strict": true,
+    "relaxed": true,
+    "raw_sql": "SELECT c.full_name, COALESCE(SUM(p.amount_paid), 0) AS total_paid FROM customers c JOIN invoices i ON i.customer_id = c.customer_id JOIN payments p ON p.invoice_id = i.invoice_id GROUP BY c.full_name ORDER BY total_paid DESC NULLS LAST LIMIT 5;",
+    "final_sql": "SELECT c.full_name, COALESCE(SUM(p.amount_paid), 0) AS total_paid FROM customers AS c JOIN invoices AS i ON i.customer_id = c.customer_id JOIN payments AS p ON p.invoice_id = i.invoice_id GROUP BY c.full_name ORDER BY total_paid DESC NULLS LAST LIMIT 5",
+    "error": null,
+    "error_code": null,
+    "timings_ms": {
+      "generate": 2362.9537010001513,
+      "evaluate": 12.425835000613006
+    }
+  },
+  {
+    "model": "sqlcoder",
+    "strategy": "pg_direct",
+    "question_id": "q10",
+    "category": "top-n",
+    "difficulty": "media",
+    "original_question": 4,
+    "status": "correct",
+    "strict": true,
+    "relaxed": true,
+    "raw_sql": "SELECT c.full_name, SUM(i.amount) AS total_debt FROM customers c JOIN invoices i ON i.customer_id = c.customer_id WHERE status = 'overdue' GROUP BY c.full_name ORDER BY total_debt DESC NULLS LAST LIMIT 10;",
+    "final_sql": "SELECT c.full_name, SUM(i.amount) AS total_debt FROM customers AS c JOIN invoices AS i ON i.customer_id = c.customer_id WHERE status = 'overdue' GROUP BY c.full_name ORDER BY total_debt DESC NULLS LAST LIMIT 10",
+    "error": null,
+    "error_code": null,
+    "timings_ms": {
+      "generate": 1792.4683339988405,
+      "evaluate": 8.272693999970215
+    }
+  },
+  {
+    "model": "qwen2.5-coder:7b",
+    "strategy": "pg_direct",
+    "question_id": "q01",
+    "category": "conteo",
+    "difficulty": "facil",
+    "original_question": null,
+    "status": "correct",
+    "strict": true,
+    "relaxed": true,
+    "raw_sql": "SELECT COUNT(customer_id) AS total_customers FROM customers;",
+    "final_sql": "SELECT COUNT(customer_id) AS total_customers FROM customers LIMIT 100",
+    "error": null,
+    "error_code": null,
+    "timings_ms": {
+      "generate": 8232.005140998808,
+      "evaluate": 4.8105779987963615
+    }
+  },
+  {
+    "model": "qwen2.5-coder:7b",
+    "strategy": "pg_direct",
+    "question_id": "q02",
+    "category": "conteo",
+    "difficulty": "facil",
+    "original_question": null,
+    "status": "correct",
+    "strict": true,
+    "relaxed": true,
+    "raw_sql": "SELECT COUNT(*) AS total_facturas_vencidas\nFROM invoices\nWHERE status = 'overdue';",
+    "final_sql": "SELECT COUNT(*) AS total_facturas_vencidas FROM invoices WHERE status = 'overdue' LIMIT 100",
+    "error": null,
+    "error_code": null,
+    "timings_ms": {
+      "generate": 1130.958746000033,
+      "evaluate": 4.914651000945014
+    }
+  },
+  {
+    "model": "qwen2.5-coder:7b",
+    "strategy": "pg_direct",
+    "question_id": "q03",
+    "category": "conteo",
+    "difficulty": "facil",
+    "original_question": null,
+    "status": "correct",
+    "strict": true,
+    "relaxed": true,
+    "raw_sql": "SELECT COUNT(*) AS customer_count\nFROM customers\nWHERE country = 'Colombia';",
+    "final_sql": "SELECT COUNT(*) AS customer_count FROM customers WHERE country = 'Colombia' LIMIT 100",
+    "error": null,
+    "error_code": null,
+    "timings_ms": {
+      "generate": 1031.6171519989439,
+      "evaluate": 4.158696001468343
+    }
+  },
+  {
+    "model": "qwen2.5-coder:7b",
+    "strategy": "pg_direct",
+    "question_id": "q04",
+    "category": "agregacion",
+    "difficulty": "facil",
+    "original_question": null,
+    "status": "correct",
+    "strict": true,
+    "relaxed": true,
+    "raw_sql": "SELECT SUM(amount) AS total_amount_in_usd\nFROM invoices\nWHERE currency = 'USD';",
+    "final_sql": "SELECT SUM(amount) AS total_amount_in_usd FROM invoices WHERE currency = 'USD' LIMIT 100",
+    "error": null,
+    "error_code": null,
+    "timings_ms": {
+      "generate": 1010.6816759998765,
+      "evaluate": 3.6079029996471945
+    }
+  },
+  {
+    "model": "qwen2.5-coder:7b",
+    "strategy": "pg_direct",
+    "question_id": "q05",
+    "category": "conteo",
+    "difficulty": "facil",
+    "original_question": 3,
+    "status": "correct",
+    "strict": true,
+    "relaxed": true,
+    "raw_sql": "SELECT COUNT(*) AS total_pending_invoices\nFROM invoices\nWHERE status = 'pending';",
+    "final_sql": "SELECT COUNT(*) AS total_pending_invoices FROM invoices WHERE status = 'pending' LIMIT 100",
+    "error": null,
+    "error_code": null,
+    "timings_ms": {
+      "generate": 739.5264089991542,
+      "evaluate": 3.261717998611857
+    }
+  },
+  {
+    "model": "qwen2.5-coder:7b",
+    "strategy": "pg_direct",
+    "question_id": "q06",
+    "category": "fechas",
+    "difficulty": "facil",
+    "original_question": null,
+    "status": "correct",
+    "strict": true,
+    "relaxed": true,
+    "raw_sql": "SELECT COUNT(*) AS total_facturas\nFROM invoices\nWHERE DATE_TRUNC('month', issued_date) = '2026-07-01'::date;",
+    "final_sql": "SELECT COUNT(*) AS total_facturas FROM invoices WHERE DATE_TRUNC('MONTH', issued_date) = CAST('2026-07-01' AS DATE) LIMIT 100",
+    "error": null,
+    "error_code": null,
+    "timings_ms": {
+      "generate": 1372.5977839985717,
+      "evaluate": 5.382649000239326
+    }
+  },
+  {
+    "model": "qwen2.5-coder:7b",
+    "strategy": "pg_direct",
+    "question_id": "q07",
+    "category": "fechas",
+    "difficulty": "facil",
+    "original_question": null,
+    "status": "correct",
+    "strict": true,
+    "relaxed": true,
+    "raw_sql": "SELECT COUNT(*) AS total_facturas_vencidas\nFROM invoices\nWHERE due_date BETWEEN '2026-10-01' AND '2026-10-31';",
+    "final_sql": "SELECT COUNT(*) AS total_facturas_vencidas FROM invoices WHERE due_date BETWEEN '2026-10-01' AND '2026-10-31' LIMIT 100",
+    "error": null,
+    "error_code": null,
+    "timings_ms": {
+      "generate": 1366.5096950007865,
+      "evaluate": 4.56134900014149
+    }
+  },
+  {
+    "model": "qwen2.5-coder:7b",
+    "strategy": "pg_direct",
+    "question_id": "q08",
+    "category": "fechas",
+    "difficulty": "media",
+    "original_question": null,
+    "status": "execution_error",
+    "strict": false,
+    "relaxed": false,
+    "raw_sql": "SELECT COUNT(*) AS total_customers_registered\nFROM customers\nWHERE EXTRACT(YEAR FROM registration_date) = 2025;",
+    "final_sql": "SELECT COUNT(*) AS total_customers_registered FROM customers WHERE EXTRACT(YEAR FROM registration_date) = 2025 LIMIT 100",
+    "error": "No se pudo ejecutar la consulta: column \"registration_date\" does not exist\nLINE 1: ...registered FROM customers WHERE EXTRACT(YEAR FROM registrati...\n                                                             ^\n",
+    "error_code": "UndefinedColumn",
+    "timings_ms": {
+      "generate": 1097.725838999395,
+      "evaluate": 5.405017000157386
+    }
+  },
+  {
+    "model": "qwen2.5-coder:7b",
+    "strategy": "pg_direct",
+    "question_id": "q09",
+    "category": "top-n",
+    "difficulty": "media",
+    "original_question": 2,
+    "status": "correct",
+    "strict": true,
+    "relaxed": true,
+    "raw_sql": "SELECT c.full_name, COALESCE(SUM(p.amount_paid), 0) AS total_paid\nFROM customers c\nJOIN invoices i ON i.customer_id = c.customer_id\nJOIN payments p ON p.invoice_id = i.invoice_id\nGROUP BY c.full_name\nORDER BY total_paid DESC\nLIMIT 5;",
+    "final_sql": "SELECT c.full_name, COALESCE(SUM(p.amount_paid), 0) AS total_paid FROM customers AS c JOIN invoices AS i ON i.customer_id = c.customer_id JOIN payments AS p ON p.invoice_id = i.invoice_id GROUP BY c.full_name ORDER BY total_paid DESC LIMIT 5",
+    "error": null,
+    "error_code": null,
+    "timings_ms": {
+      "generate": 1941.8855300009454,
+      "evaluate": 6.662936999418889
+    }
+  },
+  {
+    "model": "qwen2.5-coder:7b",
+    "strategy": "pg_direct",
+    "question_id": "q10",
+    "category": "top-n",
+    "difficulty": "media",
+    "original_question": 4,
+    "status": "correct",
+    "strict": true,
+    "relaxed": true,
+    "raw_sql": "SELECT c.full_name, SUM(i.amount) AS total_overdue_amount\nFROM customers c\nJOIN invoices i ON i.customer_id = c.customer_id\nWHERE i.status = 'overdue'\nGROUP BY c.full_name\nORDER BY total_overdue_amount DESC\nLIMIT 10;",
+    "final_sql": "SELECT c.full_name, SUM(i.amount) AS total_overdue_amount FROM customers AS c JOIN invoices AS i ON i.customer_id = c.customer_id WHERE i.status = 'overdue' GROUP BY c.full_name ORDER BY total_overdue_amount DESC LIMIT 10",
+    "error": null,
+    "error_code": null,
+    "timings_ms": {
+      "generate": 1674.391888000173,
+      "evaluate": 4.906795000351849
+    }
+  }
+]
