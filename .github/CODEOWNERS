@@ -1,0 +1,10 @@
+# Decisión K13 (auditoría 2026-12-03): todo cambio en el cortafuegos SQL o en sus
+# pruebas necesita la revisión del dueño del repo.
+/app/core/safety.py                       @andresaragon
+/tests/test_safety*.py                    @andresaragon
+/tests/test_firewall_sqlglot_compat.py    @andresaragon
+/tests/test_function_allowlist.py         @andresaragon
+/tests/test_demo_firewall.py              @andresaragon
+/tests/test_estilo_ruff.py                @andresaragon
+/.github/CODEOWNERS                       @andresaragon
+/.github/workflows/                       @andresaragon

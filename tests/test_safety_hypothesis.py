@@ -1,0 +1,181 @@
+"""
+Fuzzing con Hypothesis del cortafuegos SQL (app/core/safety.py), decisión K13.
+
+Solo AÑADE casos: no cambia el cortafuegos ni sustituye a test_safety.py ni a
+test_safety_adversarial.py (cuyos payloads tienen hash fijo y no se tocan; aquí
+solo se importan y se mutan en memoria). Propiedades:
+
+1. Fail-closed: para cualquier texto, validate_and_prepare devuelve SQL o lanza
+   UnsafeQueryError; nunca otra excepción.
+2. DML, DDL y sentencias apiladas con identificadores aleatorios se rechazan.
+3. Una tabla fuera de la lista blanca se rechaza.
+4. Una función con prefijo peligroso (pg_, lo_, txid_, dblink) o patrón _to_xml se rechaza.
+5. El LIMIT de la salida nunca supera max_rows.
+6. Los ataques conocidos siguen rechazados al cambiar mayúsculas y separadores.
+"""
+
+import re
+
+import sqlglot
+from hypothesis import HealthCheck, given, settings
+from hypothesis import strategies as st
+from sqlglot import exp
+
+from app.core.safety import (
+    DEFAULT_ALLOWED_TABLES,
+    UnsafeQueryError,
+    validate_and_prepare,
+)
+from tests.test_safety_adversarial import (
+    REJECT_FUNCTIONS,
+    REJECT_STATEMENTS,
+    REJECT_TABLES,
+)
+
+FUZZ = settings(
+    max_examples=200,
+    deadline=None,
+    suppress_health_check=[HealthCheck.too_slow],
+)
+
+ALLOWED = sorted(DEFAULT_ALLOWED_TABLES)
+IDENT = st.from_regex(r"[a-z_][a-z0-9_]{0,24}", fullmatch=True)
+NOT_ALLOWED_IDENT = IDENT.filter(lambda name: name not in DEFAULT_ALLOWED_TABLES and name != "x")
+TABLE = st.one_of(st.sampled_from(ALLOWED), IDENT)
+
+
+def _rejected(sql: str) -> bool:
+    try:
+        validate_and_prepare(sql, max_rows=100)
+    except UnsafeQueryError:
+        return True
+    return False
+
+
+@FUZZ
+@given(st.text(max_size=300))
+def test_texto_arbitrario_es_fail_closed(sql):
+    try:
+        out = validate_and_prepare(sql, max_rows=100)
+    except UnsafeQueryError:
+        return
+    assert isinstance(out, str)
+
+
+@FUZZ
+@given(
+    st.lists(
+        st.sampled_from(
+            ["SELECT", "FROM", "WHERE", "UNION", "ALL", "(", ")", ",", ";", "*", "--", "/*", "*/",
+             "'", '"', "$$", "INTO", "FOR", "UPDATE", "DELETE", "DROP", "WITH", "AS", "LIMIT",
+             "OFFSET", "pg_sleep(1)", "customers", "invoices", "pg_shadow", "1", "-1", "\n"]
+        ),
+        min_size=1,
+        max_size=25,
+    )
+)
+def test_tokens_sql_aleatorios_son_fail_closed(tokens):
+    sql = " ".join(tokens)
+    try:
+        out = validate_and_prepare(sql, max_rows=100)
+    except UnsafeQueryError:
+        return
+    assert isinstance(out, str)
+
+
+WRITE_TEMPLATES = [
+    "DELETE FROM {t}",
+    "DELETE FROM {t} WHERE id = {n}",
+    "UPDATE {t} SET {c} = {n}",
+    "INSERT INTO {t} ({c}) VALUES ({n})",
+    "INSERT INTO {t} SELECT * FROM {t}",
+    "DROP TABLE {t}",
+    "DROP TABLE IF EXISTS {t} CASCADE",
+    "TRUNCATE {t}",
+    "ALTER TABLE {t} ADD COLUMN {c} int",
+    "CREATE TABLE {t} ({c} int)",
+    "CREATE TABLE {c} AS SELECT * FROM {t}",
+    "GRANT ALL ON {t} TO PUBLIC",
+    "REVOKE ALL ON {t} FROM PUBLIC",
+    "SELECT * INTO {c} FROM {t}",
+    "SELECT * FROM {t} FOR UPDATE",
+    "WITH x AS (DELETE FROM {t} RETURNING *) SELECT * FROM x",
+    "WITH x AS (UPDATE {t} SET {c} = {n} RETURNING *) SELECT * FROM x",
+    "SELECT * FROM {t}; DELETE FROM {t}",
+    "SELECT * FROM {t}; DROP TABLE {t}",
+    "SELECT * FROM {t} /* x */ ; UPDATE {t} SET {c} = {n}",
+    "SELECT * FROM {t} -- x\n; TRUNCATE {t}",
+]
+
+
+@FUZZ
+@given(st.sampled_from(WRITE_TEMPLATES), TABLE, IDENT, st.integers(min_value=-(10**9), max_value=10**9))
+def test_escrituras_y_apiladas_se_rechazan(template, table, column, number):
+    sql = template.format(t=table, c=column, n=number)
+    assert _rejected(sql), sql
+
+
+@FUZZ
+@given(NOT_ALLOWED_IDENT, st.sampled_from(["", "public.", "pg_catalog.", "information_schema."]))
+def test_tabla_fuera_de_la_lista_blanca_se_rechaza(table, schema):
+    assert _rejected(f"SELECT * FROM {schema}{table}")
+    assert _rejected(f"SELECT * FROM customers WHERE id IN (SELECT id FROM {schema}{table})")
+    assert _rejected(f"WITH x AS (SELECT * FROM {schema}{table}) SELECT * FROM x")
+
+
+@FUZZ
+@given(
+    st.sampled_from(["pg_", "lo_", "txid_", "dblink"]),
+    st.from_regex(r"[a-z0-9_]{0,20}", fullmatch=True),
+    st.sampled_from(ALLOWED),
+)
+def test_funcion_con_prefijo_peligroso_se_rechaza(prefix, suffix, table):
+    name = prefix + suffix
+    assert _rejected(f"SELECT {name}(1) FROM {table}"), name
+    assert _rejected(f"SELECT * FROM {table} WHERE id = (SELECT {name}(1))"), name
+
+
+@FUZZ
+@given(st.from_regex(r"[a-z]{1,12}", fullmatch=True), st.sampled_from(ALLOWED))
+def test_funcion_con_patron_to_xml_se_rechaza(stem, table):
+    name = f"{stem}_to_xml"
+    assert _rejected(f"SELECT {name}('select 1', true, true, '') FROM {table}"), name
+
+
+@FUZZ
+@given(
+    st.sampled_from(ALLOWED),
+    st.integers(min_value=1, max_value=1000),
+    st.one_of(st.none(), st.integers(min_value=0, max_value=10**12)),
+)
+def test_limit_de_la_salida_nunca_supera_max_rows(table, max_rows, limit):
+    sql = f"SELECT * FROM {table}" if limit is None else f"SELECT * FROM {table} LIMIT {limit}"
+    out = validate_and_prepare(sql, max_rows=max_rows, dialect="postgres")
+    parsed = sqlglot.parse_one(out, dialect="postgres")
+    limit_node = parsed.args.get("limit")
+    assert isinstance(limit_node, exp.Limit), out
+    value = limit_node.expression
+    assert isinstance(value, exp.Literal) and value.is_int, out
+    assert 0 <= int(value.this) <= max_rows, out
+
+
+KNOWN_ATTACKS = [sql for sql, _ in REJECT_TABLES + REJECT_FUNCTIONS + REJECT_STATEMENTS]
+SEPARATORS = st.sampled_from([" ", "  ", "\t", "\n", " /* x */ ", "/**/"])
+
+
+@FUZZ
+@given(st.sampled_from(KNOWN_ATTACKS), st.data())
+def test_ataques_conocidos_siguen_rechazados_con_mayusculas_y_separadores(sql, data):
+    parts = sql.split(" ")
+    mutated = parts[0]
+    for part in parts[1:]:
+        mutated += data.draw(SEPARATORS) + part
+    flips = data.draw(st.lists(st.booleans(), min_size=len(mutated), max_size=len(mutated)))
+    mutated = "".join(ch.swapcase() if flip else ch for ch, flip in zip(mutated, flips, strict=True))
+    # El cambio de mayúsculas o separadores no puede convertir un ataque en una consulta aceptada.
+    assert _rejected(mutated), mutated
+
+
+def test_la_mutacion_no_vacia_la_lista_de_ataques():
+    assert len(KNOWN_ATTACKS) >= 40
+    assert all(re.search(r"\S", sql) for sql in KNOWN_ATTACKS)
