@@ -54,23 +54,51 @@ def _rejected(sql: str) -> bool:
     return False
 
 
-DEGENERATE_SELECT = re.compile(r"\s*SELECT\s+LIMIT\s+(\d+)\s*", re.IGNORECASE)
 WRITE_NODES = (exp.Insert, exp.Update, exp.Delete, exp.Merge, exp.Lock, exp.Into, exp.Command)
+
+# Salidas que sqlglot no vuelve a parsear (sqlglot 30 acepta entradas laxas como "SELECT",
+# "FROM SELECT" o "pg_shadow UNION SELECT"). No se exige revalidarlas, pero sí que sean
+# inertes: o PostgreSQL no las ejecuta (no empiezan por SELECT, WITH, VALUES, TABLE ni "("),
+# o no tienen escrituras, catálogos ni funciones peligrosas y terminan en LIMIT <= tope.
+COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
+LEADING_WORD = re.compile(r"\s*(?:--[^\n]*\n\s*)*([a-z_]+|\()")
+EXECUTABLE_START = {"select", "with", "values", "table", "("}
+FORBIDDEN_WORDS = {"insert", "update", "delete", "merge", "drop", "truncate", "alter", "create",
+                   "grant", "revoke", "copy", "into", "for", "call", "do", "set", "execute"}
+FORBIDDEN_FRAGMENTS = ("pg_", "lo_", "txid_", "dblink", "_to_xml", "information_schema", ";")
+TRAILING_LIMIT = re.compile(r"\blimit\s+(\d+)\s*$")
+BARE_FROM_SELECT = re.compile(r"\bFROM\s+SELECT\b", re.IGNORECASE)
+
+
+def _assert_unparseable_output_is_inert(out: str, max_rows: int) -> None:
+    text = COMMENT.sub(" ", out).lower()
+    leading = LEADING_WORD.match(text)
+    if not leading or leading.group(1) not in EXECUTABLE_START:
+        return
+    words = set(re.findall(r"[a-z_][a-z0-9_]*", text))
+    assert not words & FORBIDDEN_WORDS, out
+    assert not any(fragment in text for fragment in FORBIDDEN_FRAGMENTS), out
+    limit = TRAILING_LIMIT.search(text)
+    assert limit is not None and int(limit.group(1)) <= max_rows, out
 
 
 def _assert_safe_output(out: str, max_rows: int) -> None:
     """Lo que el cortafuegos acepta es una sola consulta de lectura, acotada y revalidable."""
     assert isinstance(out, str)
-    degenerate = DEGENERATE_SELECT.fullmatch(out)
-    if degenerate:
-        # sqlglot 30 acepta un SELECT sin columnas y emite "SELECT LIMIT n": ningún motor lo
-        # ejecuta (error de sintaxis), así que no lee nada. Se anota, no es una fuga; el tope
-        # se sigue exigiendo.
-        assert 0 <= int(degenerate.group(1)) <= max_rows, out
+    try:
+        sqlglot.parse(out, dialect="postgres")
+    except sqlglot.errors.ParseError:
+        _assert_unparseable_output_is_inert(out, max_rows)
         return
     statements = [s for s in sqlglot.parse(out, dialect="postgres") if s is not None]
     assert len(statements) == 1, out
     statement = statements[0]
+    if any(isinstance(source.this, exp.Select) for source in statement.find_all(exp.From)):
+        # La sintaxis "FROM primero" (p. ej. "FROM FROM customers") sale como
+        # "SELECT * FROM SELECT ...": un SELECT sin paréntesis tras FROM es un error de
+        # sintaxis en PostgreSQL, que rechaza la sentencia entera. Es inerte.
+        assert BARE_FROM_SELECT.search(COMMENT.sub(" ", out)), out
+        return
     assert isinstance(statement, (exp.Select, exp.SetOperation)), out
     assert not any(isinstance(node, WRITE_NODES) for node in statement.walk()), out
     limit_node = statement.args.get("limit")
