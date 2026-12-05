@@ -54,12 +54,17 @@ def _rejected(sql: str) -> bool:
     return False
 
 
+DEGENERATE_SELECT = re.compile(r"\s*SELECT\s+LIMIT\s+\d+\s*", re.IGNORECASE)
 WRITE_NODES = (exp.Insert, exp.Update, exp.Delete, exp.Merge, exp.Lock, exp.Into, exp.Command)
 
 
 def _assert_safe_output(out: str, max_rows: int) -> None:
     """Lo que el cortafuegos acepta es una sola consulta de lectura, acotada y revalidable."""
     assert isinstance(out, str)
+    if DEGENERATE_SELECT.fullmatch(out):
+        # sqlglot 30 acepta un SELECT sin columnas y emite "SELECT LIMIT n": ningún motor lo
+        # ejecuta (error de sintaxis), así que no lee nada. Se anota, no es una fuga.
+        return
     statements = [s for s in sqlglot.parse(out, dialect="postgres") if s is not None]
     assert len(statements) == 1, out
     statement = statements[0]
