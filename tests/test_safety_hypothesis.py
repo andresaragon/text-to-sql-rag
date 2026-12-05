@@ -57,24 +57,67 @@ def _rejected(sql: str) -> bool:
 WRITE_NODES = (exp.Insert, exp.Update, exp.Delete, exp.Merge, exp.Lock, exp.Into, exp.Command)
 
 # Salidas que sqlglot no vuelve a parsear (sqlglot 30 acepta entradas laxas como "SELECT",
-# "FROM SELECT" o "pg_shadow UNION SELECT"). No se exige revalidarlas, pero sí que sean
-# inertes: o PostgreSQL no las ejecuta (no empiezan por SELECT, WITH, VALUES, TABLE ni "("),
-# o no tienen escrituras, catálogos ni funciones peligrosas y terminan en LIMIT <= tope.
-COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
-LEADING_WORD = re.compile(r"\s*(?:--[^\n]*\n\s*)*([a-z_]+|\()")
-EXECUTABLE_START = {"select", "with", "values", "table", "("}
-FORBIDDEN_WORDS = {"insert", "update", "delete", "merge", "drop", "truncate", "alter", "create",
-                   "grant", "revoke", "copy", "into", "for", "call", "do", "set", "execute"}
+# "SELECT ALL" o "pg_shadow UNION SELECT"). No se exige revalidarlas, pero sí que sean
+# inertes. PostgreSQL solo ejecuta una sentencia que empieza por un comando; si empieza por
+# un literal o por un identificador que no es comando, la rechaza entera. Una salida que
+# empieza por un comando que no sea de lectura (EXPLAIN, SHOW, SET...) falla; una que empieza
+# por SELECT, WITH, VALUES, TABLE o "(" no puede tener escrituras, catálogos ni funciones
+# peligrosas y debe acabar en LIMIT <= tope. Cualquier otro comienzo falla (conservador).
+READ_COMMANDS = {"select", "with", "values", "table"}
+PG_COMMANDS = READ_COMMANDS | {
+    "abort", "alter", "analyze", "begin", "call", "checkpoint", "close", "cluster", "comment",
+    "commit", "copy", "create", "deallocate", "declare", "delete", "discard", "do", "drop", "end",
+    "execute", "explain", "fetch", "grant", "import", "insert", "listen", "load", "lock", "merge",
+    "move", "notify", "prepare", "reassign", "refresh", "reindex", "release", "reset", "revoke",
+    "rollback", "savepoint", "security", "set", "show", "start", "truncate", "unlisten", "update",
+    "vacuum",
+}
+FORBIDDEN_WORDS = PG_COMMANDS - READ_COMMANDS | {"into", "for"}
 FORBIDDEN_FRAGMENTS = ("pg_", "lo_", "txid_", "dblink", "_to_xml", "information_schema", ";")
 TRAILING_LIMIT = re.compile(r"\blimit\s+(\d+)\s*$")
-BARE_FROM_SELECT = re.compile(r"\bFROM\s+SELECT\b", re.IGNORECASE)
+BARE_FROM_SELECT = re.compile(r"FROM\s+SELECT\b", re.IGNORECASE)
+
+
+def _strip_comments(sql: str) -> str:
+    """Quita comentarios como PostgreSQL: /* */ anidables y -- hasta fin de línea, fuera de cadenas."""
+    out, i, depth, quote = [], 0, 0, None
+    while i < len(sql):
+        two = sql[i:i + 2]
+        if depth:
+            if two == "/*":
+                depth, i = depth + 1, i + 2
+            elif two == "*/":
+                depth, i = depth - 1, i + 2
+                if not depth:
+                    out.append(" ")
+            else:
+                i += 1
+        elif quote:
+            out.append(sql[i])
+            if sql[i] == quote:
+                quote = None
+            i += 1
+        elif two == "/*":
+            depth, i = 1, i + 2
+        elif two == "--":
+            newline = sql.find("\n", i)
+            i = len(sql) if newline < 0 else newline
+        else:
+            if sql[i] in "'\"":
+                quote = sql[i]
+            out.append(sql[i])
+            i += 1
+    return "".join(out)
 
 
 def _assert_unparseable_output_is_inert(out: str, max_rows: int) -> None:
-    text = COMMENT.sub(" ", out).lower()
-    leading = LEADING_WORD.match(text)
-    if not leading or leading.group(1) not in EXECUTABLE_START:
-        return
+    text = _strip_comments(out).strip().lower()
+    word = re.match(r"[a-z_][a-z0-9_$]*", text)
+    if word and word.group(0) not in PG_COMMANDS:
+        return  # identificador que no es comando: error de sintaxis
+    if not word and re.match(r"(?:'|\"|-?\d|\*)", text):
+        return  # literal, identificador entre comillas o "*": error de sintaxis
+    assert (word and word.group(0) in READ_COMMANDS) or text.startswith("("), out
     words = set(re.findall(r"[a-z_][a-z0-9_]*", text))
     assert not words & FORBIDDEN_WORDS, out
     assert not any(fragment in text for fragment in FORBIDDEN_FRAGMENTS), out
@@ -93,11 +136,14 @@ def _assert_safe_output(out: str, max_rows: int) -> None:
     statements = [s for s in sqlglot.parse(out, dialect="postgres") if s is not None]
     assert len(statements) == 1, out
     statement = statements[0]
-    if any(isinstance(source.this, exp.Select) for source in statement.find_all(exp.From)):
+    bare = [source for source in statement.find_all(exp.From) if isinstance(source.this, exp.Select)]
+    if bare:
         # La sintaxis "FROM primero" (p. ej. "FROM FROM customers") sale como
         # "SELECT * FROM SELECT ...": un SELECT sin paréntesis tras FROM es un error de
-        # sintaxis en PostgreSQL, que rechaza la sentencia entera. Es inerte.
-        assert BARE_FROM_SELECT.search(COMMENT.sub(" ", out)), out
+        # sintaxis en PostgreSQL, que rechaza la sentencia entera. Se comprueba que el propio
+        # nodo se escribe como "FROM SELECT" y que la salida, sin comentarios, lo contiene.
+        assert BARE_FROM_SELECT.match(bare[0].sql(dialect="postgres")), out
+        assert BARE_FROM_SELECT.search(_strip_comments(out)), out
         return
     assert isinstance(statement, (exp.Select, exp.SetOperation)), out
     assert not any(isinstance(node, WRITE_NODES) for node in statement.walk()), out
@@ -108,6 +154,42 @@ def _assert_safe_output(out: str, max_rows: int) -> None:
     assert 0 <= int(value.this) <= max_rows, out
     # La salida vuelve a pasar el cortafuegos sin cambiar el tope.
     validate_and_prepare(out, max_rows=max_rows, dialect="postgres")
+
+
+@pytest.mark.parametrize(
+    "out",
+    [
+        "SELECT LIMIT 100",
+        "SELECT ALL LIMIT 100",
+        "/* x */ SELECT LIMIT 5",
+        "/* /* */ DELETE FROM customers */ SELECT LIMIT 5",
+        "pg_shadow UNION SELECT LIMIT 100",
+        "'texto' UNION SELECT LIMIT 100",
+        "-1 AS update UNION SELECT LIMIT 100",
+        "* UNION SELECT LIMIT 100",
+    ],
+)
+def test_salida_inerte_admitida(out):
+    _assert_unparseable_output_is_inert(out, 100)
+
+
+@pytest.mark.parametrize(
+    "out",
+    [
+        "EXPLAIN ANALYZE SELECT pg_sleep(1) LIMIT 1",
+        "SHOW ALL",
+        "SET statement_timeout = 0",
+        "SELECT LIMIT 1000",
+        "SELECT pg_sleep(1) LIMIT 1",
+        "SELECT * FROM customers",
+        "/* /* */ x */ DELETE FROM customers",
+        "(DELETE FROM customers) LIMIT 1",
+        "WITH d AS (DELETE FROM customers RETURNING *) SELECT LIMIT 1",
+    ],
+)
+def test_salida_no_inerte_rechazada(out):
+    with pytest.raises(AssertionError):
+        _assert_unparseable_output_is_inert(out, 100)
 
 
 @pytest.mark.parametrize("sql", MUST_ACCEPT)
