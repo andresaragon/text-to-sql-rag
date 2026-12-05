@@ -179,9 +179,46 @@ def is_safe_select(sql: str) -> bool:
 
 
 
-def check_table_whitelist(statement: exp.Expression, allowed_tables: set[str], allowed_schema: str) -> None:
+def _cte_names(with_: exp.With) -> list[str]:
+    return [cte.alias.lower() for cte in with_.expressions if isinstance(cte, exp.CTE) and cte.alias]
+
+
+def _visible_cte_names(table: exp.Table, dialect: str) -> set[str]:
+    """Nombres de CTE a los que puede referirse `table` según las reglas de alcance del motor.
+
+    Un nombre de CTE solo oculta una tabla real donde el motor lo resuelve como CTE. Sin
+    RECURSIVE, el cuerpo de una CTE solo ve las CTE anteriores de su mismo WITH; en
+    `WITH pg_shadow AS (SELECT * FROM pg_shadow) ...` el `pg_shadow` interior es la tabla
+    del sistema, no la CTE. En Oracle una CTE que se nombra a sí misma es recursiva.
+    """
+    visible: set[str] = set()
+    node: exp.Expression = table
+    parent = node.parent
+    while parent is not None:
+        if isinstance(parent, exp.With):
+            names = _cte_names(parent)
+            if parent.args.get("recursive"):
+                visible.update(names)
+            else:
+                ctes = [cte for cte in parent.expressions if isinstance(cte, exp.CTE)]
+                position = next((i for i, cte in enumerate(ctes) if cte is node), None)
+                if position is not None:
+                    visible.update(names[:position])
+                    if dialect == "oracle" and node.alias:
+                        visible.add(node.alias.lower())
+        else:
+            for value in parent.args.values():
+                if isinstance(value, exp.With) and value is not node:
+                    visible.update(_cte_names(value))
+        node = parent
+        parent = node.parent
+    return visible
+
+
+def check_table_whitelist(
+    statement: exp.Expression, allowed_tables: set[str], allowed_schema: str, dialect: str = "postgres",
+) -> None:
     """Verifica que todas las tablas referenciadas en el AST pertenezcan a la lista blanca."""
-    cte_names = {cte.alias.lower() for cte in statement.find_all(exp.CTE) if cte.alias}
     allowed_names = {t.lower() for t in allowed_tables}
     unauthorized = set()
     for table in statement.find_all(exp.Table):
@@ -194,7 +231,7 @@ def check_table_whitelist(statement: exp.Expression, allowed_tables: set[str], a
         if table.catalog:
             unauthorized.add(name)
             continue
-        if not table.db and name in cte_names:
+        if not table.db and name in _visible_cte_names(table, dialect):
             continue
         if name not in allowed_names or (table.db and table.db.lower() != allowed_schema.lower()):
             unauthorized.add(name)
@@ -338,7 +375,7 @@ def validate_ast(
                     "Solo se permiten consultas de solo lectura: se detectó SELECT INTO"
                 )
 
-        check_table_whitelist(statement, allowed_tables, allowed_schema)
+        check_table_whitelist(statement, allowed_tables, allowed_schema, dialect)
         check_dangerous_functions(statement)
         if _function_policy() == "allowlist":
             check_function_allowlist(statement)
