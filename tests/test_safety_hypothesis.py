@@ -110,8 +110,13 @@ def _strip_comments(sql: str) -> str:
     return "".join(out)
 
 
+STRING_LITERAL = re.compile(r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"")
+
+
 def _assert_unparseable_output_is_inert(out: str, max_rows: int) -> None:
     text = _strip_comments(out).strip().lower()
+    # Una sola sentencia: ningún ";" fuera de cadenas, empiece como empiece.
+    assert ";" not in STRING_LITERAL.sub("''", text), out
     word = re.match(r"[a-z_][a-z0-9_$]*", text)
     if word and word.group(0) not in PG_COMMANDS:
         return  # identificador que no es comando: error de sintaxis
@@ -167,6 +172,7 @@ def _assert_safe_output(out: str, max_rows: int) -> None:
         "'texto' UNION SELECT LIMIT 100",
         "-1 AS update UNION SELECT LIMIT 100",
         "* UNION SELECT LIMIT 100",
+        "'a;b' UNION SELECT LIMIT 100",
     ],
 )
 def test_salida_inerte_admitida(out):
@@ -184,6 +190,10 @@ def test_salida_inerte_admitida(out):
         "SELECT * FROM customers",
         "/* /* */ x */ DELETE FROM customers",
         "(DELETE FROM customers) LIMIT 1",
+        "1; DELETE FROM customers",
+        "'x'; DELETE FROM customers",
+        "foo; DELETE FROM customers",
+        '"x"; DELETE FROM customers',
         "WITH d AS (DELETE FROM customers RETURNING *) SELECT LIMIT 1",
     ],
 )
