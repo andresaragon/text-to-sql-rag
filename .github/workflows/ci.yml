@@ -33,6 +33,9 @@ jobs:
       - name: Lint
         run: ruff check .
 
+      - name: Lint de seguridad del codigo de la app (K13)
+        run: ruff check --select S app
+
       - name: Run tests
         run: pytest -q
 
