@@ -179,8 +179,29 @@ def is_safe_select(sql: str) -> bool:
 
 
 
-def _cte_names(with_: exp.With) -> list[str]:
-    return [cte.alias.lower() for cte in with_.expressions if isinstance(cte, exp.CTE) and cte.alias]
+def _identifier_key(identifier: object, dialect: str) -> str | None:
+    """Nombre tal como lo resuelve el motor: sin comillas se pliega (minúsculas en PostgreSQL,
+    mayúsculas en Oracle); entre comillas se respeta. Así `"PG_SHADOW"` no oculta `pg_shadow`."""
+    if isinstance(identifier, exp.Identifier):
+        name, quoted = identifier.this, identifier.quoted
+    elif isinstance(identifier, str):
+        name, quoted = identifier, False
+    else:
+        return None
+    if not name:
+        return None
+    if quoted:
+        return name
+    return name.upper() if dialect == "oracle" else name.lower()
+
+
+def _cte_key(cte: exp.CTE, dialect: str) -> str | None:
+    alias = cte.args.get("alias")
+    return _identifier_key(alias.this if isinstance(alias, exp.TableAlias) else alias, dialect)
+
+
+def _cte_names(with_: exp.With, dialect: str) -> list[str | None]:
+    return [_cte_key(cte, dialect) for cte in with_.expressions if isinstance(cte, exp.CTE)]
 
 
 def _visible_cte_names(table: exp.Table, dialect: str) -> set[str]:
@@ -191,12 +212,12 @@ def _visible_cte_names(table: exp.Table, dialect: str) -> set[str]:
     `WITH pg_shadow AS (SELECT * FROM pg_shadow) ...` el `pg_shadow` interior es la tabla
     del sistema, no la CTE. En Oracle una CTE que se nombra a sí misma es recursiva.
     """
-    visible: set[str] = set()
+    visible: set[str | None] = set()
     node: exp.Expression = table
     parent = node.parent
     while parent is not None:
         if isinstance(parent, exp.With):
-            names = _cte_names(parent)
+            names = _cte_names(parent, dialect)
             if parent.args.get("recursive"):
                 visible.update(names)
             else:
@@ -204,15 +225,15 @@ def _visible_cte_names(table: exp.Table, dialect: str) -> set[str]:
                 position = next((i for i, cte in enumerate(ctes) if cte is node), None)
                 if position is not None:
                     visible.update(names[:position])
-                    if dialect == "oracle" and node.alias:
-                        visible.add(node.alias.lower())
+                    if dialect == "oracle":
+                        visible.add(names[position])
         else:
             for value in parent.args.values():
                 if isinstance(value, exp.With) and value is not node:
-                    visible.update(_cte_names(value))
+                    visible.update(_cte_names(value, dialect))
         node = parent
         parent = node.parent
-    return visible
+    return {name for name in visible if name is not None}
 
 
 def check_table_whitelist(
@@ -231,7 +252,7 @@ def check_table_whitelist(
         if table.catalog:
             unauthorized.add(name)
             continue
-        if not table.db and name in _visible_cte_names(table, dialect):
+        if not table.db and _identifier_key(table.this, dialect) in _visible_cte_names(table, dialect):
             continue
         if name not in allowed_names or (table.db and table.db.lower() != allowed_schema.lower()):
             unauthorized.add(name)

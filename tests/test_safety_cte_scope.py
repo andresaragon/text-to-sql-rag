@@ -22,6 +22,11 @@ REJECT = [
     ("WITH x AS (SELECT 1) SELECT * FROM (WITH y AS (SELECT * FROM z), z AS (SELECT 1) SELECT * FROM y) t",
      "postgres"),
     ("WITH a AS (SELECT * FROM b), b AS (SELECT 1 FROM customers) SELECT * FROM a", "oracle"),
+    # Entre comillas, el alias respeta mayúsculas: "PG_SHADOW" no es pg_shadow.
+    ('WITH "PG_SHADOW" AS (SELECT 1) SELECT * FROM pg_shadow', "postgres"),
+    ('WITH "Pg_Authid"(x) AS (SELECT 1) SELECT * FROM pg_authid', "postgres"),
+    ('WITH pg_shadow AS (SELECT 1) SELECT * FROM "PG_SHADOW"', "postgres"),
+    ('WITH "x" AS (SELECT 1) SELECT * FROM X', "oracle"),
 ]
 
 ACCEPT = [
@@ -36,6 +41,12 @@ ACCEPT = [
     ("WITH o AS (SELECT * FROM invoices) SELECT o.status FROM o", "oracle"),
     ("WITH r (n) AS (SELECT 1 FROM customers UNION ALL SELECT n + 1 FROM r WHERE n < 3) SELECT * FROM r",
      "oracle"),
+    # Sin comillas el motor pliega mayúsculas: es la misma CTE.
+    ("WITH Recent AS (SELECT * FROM invoices) SELECT * FROM RECENT", "postgres"),
+    ('WITH "recent" AS (SELECT * FROM invoices) SELECT * FROM recent', "postgres"),
+    ('WITH "Recent" AS (SELECT * FROM invoices) SELECT * FROM "Recent"', "postgres"),
+    ("WITH o AS (SELECT * FROM invoices) SELECT * FROM O", "oracle"),
+    ('WITH "O" AS (SELECT * FROM invoices) SELECT * FROM o', "oracle"),
 ]
 
 
