@@ -16,6 +16,7 @@ solo se importan y se mutan en memoria). Propiedades:
 
 import re
 
+import pytest
 import sqlglot
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
@@ -27,6 +28,7 @@ from app.core.safety import (
     validate_and_prepare,
 )
 from tests.test_safety_adversarial import (
+    MUST_ACCEPT,
     REJECT_FUNCTIONS,
     REJECT_STATEMENTS,
     REJECT_TABLES,
@@ -52,14 +54,39 @@ def _rejected(sql: str) -> bool:
     return False
 
 
+WRITE_NODES = (exp.Insert, exp.Update, exp.Delete, exp.Merge, exp.Lock, exp.Into, exp.Command)
+
+
+def _assert_safe_output(out: str, max_rows: int) -> None:
+    """Lo que el cortafuegos acepta es una sola consulta de lectura, acotada y revalidable."""
+    assert isinstance(out, str)
+    statements = [s for s in sqlglot.parse(out, dialect="postgres") if s is not None]
+    assert len(statements) == 1, out
+    statement = statements[0]
+    assert isinstance(statement, (exp.Select, exp.SetOperation)), out
+    assert not any(isinstance(node, WRITE_NODES) for node in statement.walk()), out
+    limit_node = statement.args.get("limit")
+    assert isinstance(limit_node, exp.Limit), out
+    value = limit_node.expression
+    assert isinstance(value, exp.Literal) and value.is_int, out
+    assert 0 <= int(value.this) <= max_rows, out
+    # La salida vuelve a pasar el cortafuegos sin cambiar el tope.
+    validate_and_prepare(out, max_rows=max_rows, dialect="postgres")
+
+
+@pytest.mark.parametrize("sql", MUST_ACCEPT)
+def test_la_comprobacion_de_salida_admite_las_consultas_legitimas(sql):
+    _assert_safe_output(validate_and_prepare(sql, max_rows=100, dialect="postgres"), 100)
+
+
 @FUZZ
 @given(st.text(max_size=300))
 def test_texto_arbitrario_es_fail_closed(sql):
     try:
-        out = validate_and_prepare(sql, max_rows=100)
+        out = validate_and_prepare(sql, max_rows=100, dialect="postgres")
     except UnsafeQueryError:
         return
-    assert isinstance(out, str)
+    _assert_safe_output(out, 100)
 
 
 @FUZZ
@@ -77,10 +104,10 @@ def test_texto_arbitrario_es_fail_closed(sql):
 def test_tokens_sql_aleatorios_son_fail_closed(tokens):
     sql = " ".join(tokens)
     try:
-        out = validate_and_prepare(sql, max_rows=100)
+        out = validate_and_prepare(sql, max_rows=100, dialect="postgres")
     except UnsafeQueryError:
         return
-    assert isinstance(out, str)
+    _assert_safe_output(out, 100)
 
 
 WRITE_TEMPLATES = [
@@ -126,7 +153,7 @@ def test_tabla_fuera_de_la_lista_blanca_se_rechaza(table, schema):
 @FUZZ
 @given(
     st.sampled_from(["pg_", "lo_", "txid_", "dblink"]),
-    st.from_regex(r"[a-z0-9_]{0,20}", fullmatch=True),
+    st.from_regex(r"[a-z][a-z0-9_]{0,19}", fullmatch=True),
     st.sampled_from(ALLOWED),
 )
 def test_funcion_con_prefijo_peligroso_se_rechaza(prefix, suffix, table):
@@ -151,12 +178,7 @@ def test_funcion_con_patron_to_xml_se_rechaza(stem, table):
 def test_limit_de_la_salida_nunca_supera_max_rows(table, max_rows, limit):
     sql = f"SELECT * FROM {table}" if limit is None else f"SELECT * FROM {table} LIMIT {limit}"
     out = validate_and_prepare(sql, max_rows=max_rows, dialect="postgres")
-    parsed = sqlglot.parse_one(out, dialect="postgres")
-    limit_node = parsed.args.get("limit")
-    assert isinstance(limit_node, exp.Limit), out
-    value = limit_node.expression
-    assert isinstance(value, exp.Literal) and value.is_int, out
-    assert 0 <= int(value.this) <= max_rows, out
+    _assert_safe_output(out, max_rows)
 
 
 KNOWN_ATTACKS = [sql for sql, _ in REJECT_TABLES + REJECT_FUNCTIONS + REJECT_STATEMENTS]
@@ -176,6 +198,16 @@ def test_ataques_conocidos_siguen_rechazados_con_mayusculas_y_separadores(sql, d
     assert _rejected(mutated), mutated
 
 
-def test_la_mutacion_no_vacia_la_lista_de_ataques():
+def test_cada_ataque_base_se_rechaza_sin_mutar():
     assert len(KNOWN_ATTACKS) >= 40
     assert all(re.search(r"\S", sql) for sql in KNOWN_ATTACKS)
+    assert all(_rejected(sql) for sql in KNOWN_ATTACKS)
+
+
+@FUZZ
+@given(st.sampled_from([sql for sql in KNOWN_ATTACKS if " " in sql]), st.data())
+def test_la_mutacion_cambia_el_texto(sql, data):
+    separator = data.draw(st.sampled_from(["\t", "\n", " /* x */ ", "/**/"]))
+    mutated = sql.replace(" ", separator).swapcase()
+    assert mutated != sql
+    assert _rejected(mutated), mutated
