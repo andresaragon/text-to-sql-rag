@@ -345,20 +345,25 @@ _QUERY_TYPES = (exp.Select, exp.SetOperation)
 
 
 def _is_query(node: object) -> bool:
-    """Un operando de UNION/INTERSECT/EXCEPT válido: un SELECT, otra operación de conjuntos o una subconsulta entre paréntesis."""
+    """
+    Un operando de UNION/INTERSECT/EXCEPT válido: un SELECT, otra operación de conjuntos, un
+    VALUES (de solo lectura; sqlglot 25 lo deja como Values y 30 no) o cualquiera de ellos
+    entre paréntesis.
+    """
     while isinstance(node, exp.Subquery):
         node = node.this
-    return isinstance(node, _QUERY_TYPES)
+    return isinstance(node, (*_QUERY_TYPES, exp.Values))
 
 
 def _without_columns(select: exp.Select) -> bool:
     """
     SELECT sin columnas. "SELECT ALL" sale como una columna llamada ALL: es palabra reservada
     en PostgreSQL y Oracle, así que una columna real con ese nombre va entre comillas. Solo en
-    la lista de columnas: "LIMIT ALL" es válido y sqlglot 25 también lo lee como columna.
+    la lista de columnas y sin calificar: "LIMIT ALL" y "t.all" son válidos (tras el punto,
+    PostgreSQL admite palabras reservadas) y sqlglot 25 también los lee como columna.
     """
     return not select.expressions or any(
-        isinstance(e, exp.Column) and isinstance(e.this, exp.Identifier)
+        isinstance(e, exp.Column) and not e.table and isinstance(e.this, exp.Identifier)
         and not e.this.quoted and e.this.name.upper() == "ALL"
         for e in select.expressions
     )

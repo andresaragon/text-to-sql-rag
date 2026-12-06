@@ -40,12 +40,18 @@ ACCEPT = [
     ("SELECT DISTINCT name FROM customers", "postgres"),
     ('SELECT "all" FROM customers', "postgres"),  # una columna llamada all, entre comillas, sí es válida
     ("SELECT ALL name FROM customers", "postgres"),
+    ("SELECT t.all FROM customers t", "postgres"),  # revisión de Codex: tras el punto, ALL es un nombre de columna válido
+    ("SELECT t.id, t.all FROM customers t", "postgres"),
+    ("SELECT id, generate_series(1, 2) FROM customers", "postgres"),
     ("SELECT * FROM customers LIMIT ALL", "postgres"),
     ("FROM customers", "postgres"),  # FROM primero: sqlglot lo escribe como SELECT * FROM customers
     ("FROM (SELECT 1)", "postgres"),
     ("SELECT 1 UNION SELECT 2", "postgres"),
     ("SELECT 1 UNION ALL SELECT 2 UNION SELECT 3", "postgres"),
     ("(SELECT 1) UNION (SELECT 2)", "postgres"),
+    ("((SELECT 1)) UNION ((SELECT 2))", "postgres"),
+    ("SELECT 1 UNION VALUES (2)", "postgres"),
+    ("(SELECT id FROM customers ORDER BY id LIMIT 5) UNION (SELECT id FROM customers)", "postgres"),
     ("SELECT id FROM customers INTERSECT SELECT id FROM customers", "postgres"),
     ("SELECT id FROM customers EXCEPT SELECT id FROM customers", "postgres"),
     ("SELECT * FROM (SELECT 1 UNION SELECT 2) AS t", "postgres"),
