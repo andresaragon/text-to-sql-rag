@@ -341,6 +341,50 @@ def check_oracle_safety(statement: exp.Expression) -> None:
         raise UnsafeQueryError("No se permiten variables ligadas en Oracle")
 
 
+_QUERY_TYPES = (exp.Select, exp.SetOperation)
+
+
+def _is_query(node: object) -> bool:
+    """Un operando de UNION/INTERSECT/EXCEPT válido: un SELECT, otra operación de conjuntos o una subconsulta entre paréntesis."""
+    while isinstance(node, exp.Subquery):
+        node = node.this
+    return isinstance(node, _QUERY_TYPES)
+
+
+def _without_columns(select: exp.Select) -> bool:
+    """
+    SELECT sin columnas. "SELECT ALL" sale como una columna llamada ALL: es palabra reservada
+    en PostgreSQL y Oracle, así que una columna real con ese nombre va entre comillas. Solo en
+    la lista de columnas: "LIMIT ALL" es válido y sqlglot 25 también lo lee como columna.
+    """
+    return not select.expressions or any(
+        isinstance(e, exp.Column) and isinstance(e.this, exp.Identifier)
+        and not e.this.quoted and e.this.name.upper() == "ALL"
+        for e in select.expressions
+    )
+
+
+def check_query_shape(statement: exp.Expression) -> None:
+    """
+    Solo SELECT o UNION de consultas. sqlglot acepta entradas laxas que el cortafuegos no
+    debe dejar pasar porque emiten SQL que PostgreSQL rechaza o que no lee nada (hallazgo
+    del fuzzing con Hypothesis, K13): un SELECT sin columnas ("SELECT", "SELECT ALL"), un
+    operando de UNION que no es una consulta ("pg_shadow UNION SELECT") y un SELECT sin
+    paréntesis tras FROM ("FROM FROM customers" sale como "SELECT * FROM SELECT * ...").
+    """
+    for node in statement.walk():
+        if isinstance(node, exp.Select) and _without_columns(node):
+            raise NonSelectQueryError("Consulta no admitida: SELECT sin columnas")
+        if isinstance(node, exp.SetOperation):
+            for side in (node.this, node.expression):
+                if not _is_query(side):
+                    raise NonSelectQueryError(
+                        f"Consulta no admitida: un operando de {type(node).__name__.upper()} no es una consulta"
+                    )
+        if isinstance(node, (exp.From, exp.Join)) and isinstance(node.this, _QUERY_TYPES):
+            raise NonSelectQueryError("Consulta no admitida: SELECT sin paréntesis tras FROM o JOIN")
+
+
 def check_offset_limit(statement: exp.Expression) -> None:
     """Verifica que todo OFFSET del AST sea un entero no negativo menor o igual a MAX_OFFSET."""
     for offset in statement.find_all(exp.Offset):
@@ -396,6 +440,7 @@ def validate_ast(
                     "Solo se permiten consultas de solo lectura: se detectó SELECT INTO"
                 )
 
+        check_query_shape(statement)
         check_table_whitelist(statement, allowed_tables, allowed_schema, dialect)
         check_dangerous_functions(statement)
         if _function_policy() == "allowlist":
