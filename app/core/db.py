@@ -236,6 +236,12 @@ def execute_select(sql: str) -> list[dict]:
 
     try:
         with _engine.connect() as conn, conn.begin():
+            # Solo lectura, como en Oracle: el cortafuegos del AST es una lista y no puede prever una
+            # función propia con escrituras ni una integrada que cambie estado (nextval, setval...). Con la
+            # transacción en solo lectura, la propia base rechaza cualquier escritura. Va primero porque
+            # SET TRANSACTION exige ser la primera sentencia, y solo vale para esta transacción: no deja
+            # marcada la conexión que vuelve al pool.
+            conn.exec_driver_sql("SET TRANSACTION READ ONLY")
             conn.execute(
                 text("SET LOCAL statement_timeout = :timeout_ms"),
                 {"timeout_ms": settings.query_timeout_seconds * 1000},
