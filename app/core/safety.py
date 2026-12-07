@@ -362,11 +362,15 @@ def _without_columns(select: exp.Select) -> bool:
     la lista de columnas y sin calificar: "LIMIT ALL" y "t.all" son válidos (tras el punto,
     PostgreSQL admite palabras reservadas) y sqlglot 25 también los lee como columna.
     """
-    return not select.expressions or any(
-        isinstance(e, exp.Column) and not e.table and isinstance(e.this, exp.Identifier)
-        and not e.this.quoted and e.this.name.upper() == "ALL"
-        for e in select.expressions
-    )
+    return not select.expressions or any(_is_bare_all(e) for e in select.expressions)
+
+
+def _is_bare_all(node: exp.Expression) -> bool:
+    """ALL sin calificar ni comillas como columna, también con paréntesis o alias: "(ALL)", "((ALL)) AS x"."""
+    while isinstance(node, (exp.Paren, exp.Alias)):
+        node = node.this
+    return (isinstance(node, exp.Column) and not node.table and isinstance(node.this, exp.Identifier)
+            and not node.this.quoted and node.this.name.upper() == "ALL")
 
 
 def check_query_shape(statement: exp.Expression) -> None:
@@ -380,6 +384,8 @@ def check_query_shape(statement: exp.Expression) -> None:
     for node in statement.walk():
         if isinstance(node, exp.Select) and _without_columns(node):
             raise NonSelectQueryError("Consulta no admitida: SELECT sin columnas")
+        if isinstance(node, exp.Values) and any(isinstance(row, exp.Tuple) and not row.expressions for row in node.expressions):
+            raise NonSelectQueryError("Consulta no admitida: VALUES con una fila vacía")
         if isinstance(node, exp.SetOperation):
             for side in (node.this, node.expression):
                 if not _is_query(side):

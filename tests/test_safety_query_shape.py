@@ -19,6 +19,16 @@ REJECT = [
     ("SELECT 1 UNION SELECT", "postgres"),
     ("SELECT 1 FROM customers WHERE id IN (SELECT)", "postgres"),
     ("SELECT", "oracle"),
+    # ALL entre paréntesis o con alias (revisión de Codex, ronda 2)
+    ("SELECT (ALL) FROM customers", "postgres"),
+    ("SELECT id, (ALL) FROM customers", "postgres"),
+    ("SELECT ((ALL)) FROM customers", "postgres"),
+    ("SELECT (ALL) AS x FROM customers", "postgres"),
+    # VALUES con una fila vacía, como operando o en cualquier otro sitio
+    ("SELECT 1 UNION VALUES ()", "postgres"),
+    ("SELECT 1 UNION (VALUES ())", "postgres"),
+    ("SELECT 1 UNION (VALUES (1), ())", "postgres"),
+    ("SELECT * FROM (VALUES ()) v", "postgres"),
     # Operando de UNION/INTERSECT/EXCEPT que no es una consulta
     ("pg_shadow UNION SELECT", "postgres"),
     ("pg_shadow UNION SELECT 1", "postgres"),
@@ -42,6 +52,8 @@ ACCEPT = [
     ("SELECT ALL name FROM customers", "postgres"),
     ("SELECT t.all FROM customers t", "postgres"),  # revisión de Codex: tras el punto, ALL es un nombre de columna válido
     ("SELECT t.id, t.all FROM customers t", "postgres"),
+    ("SELECT id = ALL (SELECT 1) FROM customers", "postgres"),  # el cuantificador ALL no es una columna
+    ("SELECT (id) FROM customers", "postgres"),
     ("SELECT id, generate_series(1, 2) FROM customers", "postgres"),
     ("SELECT * FROM customers LIMIT ALL", "postgres"),
     ("FROM customers", "postgres"),  # FROM primero: sqlglot lo escribe como SELECT * FROM customers
