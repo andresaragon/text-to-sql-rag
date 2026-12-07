@@ -51,6 +51,11 @@ DANGEROUS_FUNCTIONS: set[str] = {
     "pg_tablespace_location",
     "version",
     "current_version",
+    # Funciones de estado de secuencias: leen o cambian el valor de una secuencia, así que no son de solo lectura.
+    "nextval",
+    "setval",
+    "lastval",
+    "currval",
     # Funciones de información del entorno: revelan identidad, base y red del servidor
     # (fuga de datos de entorno útil para ataques posteriores).
     "current_database",
