@@ -80,6 +80,8 @@ def query(request: QuestionRequest, response: Response) -> QueryResponse:
         raise HTTPException(
             status_code=503, detail="Base de datos no disponible."
         ) from exc
+    except QueryTimeoutError as exc:
+        raise HTTPException(status_code=504, detail=str(exc)) from exc
     t_retrieval = (time.perf_counter() - t0) * 1000
 
     if schema.best_distance is None:

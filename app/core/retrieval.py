@@ -25,10 +25,10 @@ from functools import lru_cache
 
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import bindparam, text
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import OperationalError, SQLAlchemyError
 
 from app.config import settings
-from app.core.db import _engine
+from app.core.db import _QUERY_CANCELED_SQLSTATE, QueryTimeoutError, _engine
 from app.core.embeddings import embed_text
 
 # Debe coincidir con schema_embeddings.embedding vector(384) en db/schema.sql
@@ -98,11 +98,27 @@ def retrieve_relevant_schema(question: str, top_k: int = 4) -> RetrievedSchema:
         """
     ).bindparams(bindparam("question_embedding", type_=Vector(_EMBEDDING_DIM)))
 
-    with _engine.connect() as conn:
-        rows = conn.execute(
-            stmt,
-            {"question_embedding": question_embedding, "top_k": top_k},
-        ).mappings().all()
+    try:
+        with _engine.connect() as conn:
+            # SET LOCAL limita el timeout a la transacción que SQLAlchemy 2.0 abre
+            # sola en el primer execute (autobegin) y que se descarta al cerrar:
+            # no queda pegado a la conexión que vuelve al pool.
+            # La query es fija, pero su costo crece con el índice (sin índice
+            # ANN, pgvector recorre toda la tabla), así que también lleva tope.
+            conn.execute(
+                text("SET LOCAL statement_timeout = :timeout_ms"),
+                {"timeout_ms": int(settings.retrieval_timeout_seconds * 1000)},
+            )
+            rows = conn.execute(
+                stmt,
+                {"question_embedding": question_embedding, "top_k": top_k},
+            ).mappings().all()
+    except OperationalError as exc:
+        if getattr(exc.orig, "pgcode", None) == _QUERY_CANCELED_SQLSTATE:
+            raise QueryTimeoutError(
+                "La búsqueda de esquema tardó demasiado, intenta de nuevo."
+            ) from exc
+        raise
 
     context = "\n\n".join(
         f"### {row['object_type']}: {row['object_name']}\n{row['description']}"
