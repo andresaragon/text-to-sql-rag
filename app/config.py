@@ -21,6 +21,8 @@ class Settings:
     )
     max_rows_returned: int = int(os.getenv("MAX_ROWS_RETURNED", "100"))
     query_timeout_seconds: int = int(os.getenv("QUERY_TIMEOUT_SECONDS", "5"))
+    # Tope de la búsqueda de esquema en schema_embeddings (statement_timeout de Postgres).
+    retrieval_timeout_seconds: float = float(os.getenv("RETRIEVAL_TIMEOUT_SECONDS", "5"))
     max_question_chars: int = int(os.getenv("MAX_QUESTION_CHARS", "500"))
     allowed_schema: str = os.getenv("ALLOWED_SCHEMA", "public")
     _target_dialect: str = os.getenv("TARGET_DIALECT", "postgres")
