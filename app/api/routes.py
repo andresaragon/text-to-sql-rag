@@ -10,7 +10,8 @@ Flujo:
   2. generate_sql(question, contexto)     -> SQL generado por el LLM
   3. validate_and_prepare(sql)            -> validación de seguridad (400)
   4. execute_select(sql)                  -> ejecución contra Postgres (timeout 504,
-                                             error de SQL 400, base caída 503)
+                                             error de SQL 400, base caída 503, costo
+                                             estimado sobre MAX_QUERY_COST 400)
 
 Un pool de conexiones agotado (sqlalchemy.exc.TimeoutError) responde 503 en
 las etapas 1 y 4.
@@ -33,6 +34,7 @@ from app.core.db import (
     DatabaseUnavailableError,
     QueryExecutionError,
     QueryTimeoutError,
+    QueryTooExpensiveError,
     execute_select,
 )
 from app.core.retrieval import invalidate_if_reindexed, retrieve_relevant_schema
@@ -125,6 +127,8 @@ def query(request: QuestionRequest, response: Response) -> QueryResponse:
         ) from e
     except QueryTimeoutError as e:
         raise HTTPException(status_code=504, detail=str(e)) from e
+    except QueryTooExpensiveError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
     except QueryExecutionError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
     t_db = (time.perf_counter() - t0) * 1000
