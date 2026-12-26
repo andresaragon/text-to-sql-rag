@@ -128,8 +128,35 @@ def test_bajo_un_limit_cuenta_el_hijo_y_no_el_prorrateo():
     # Forma real (PG 16): un producto cartesiano con un filtro selectivo estima 350 en el Limit
     # y 1,75 M en el nodo que tiene que recorrer entero.
     plan = [{"Plan": {"Node Type": "Limit", "Total Cost": 350.07,
-                      "Plans": [{"Node Type": "Nested Loop", "Total Cost": 1750353.0}]}}]
+                      "Plans": [{"Node Type": "Nested Loop", "Parent Relationship": "Outer",
+                                 "Total Cost": 1750353.0}]}}]
     assert _plan_total_cost(plan) == 1750353.0
+
+
+def test_un_initplan_bajo_el_limit_no_tapa_al_hijo_outer():
+    # Forma real (PG 16) con una subconsulta escalar: el InitPlan va listado primero.
+    plan = [{"Plan": {"Node Type": "Limit", "Total Cost": 539.08, "Plans": [
+        {"Node Type": "Aggregate", "Parent Relationship": "InitPlan", "Total Cost": 189.01},
+        {"Node Type": "Nested Loop", "Parent Relationship": "Outer", "Total Cost": 1750353.0},
+    ]}}]
+    assert _plan_total_cost(plan) == pytest.approx(1750353.0 + 189.01)
+
+
+def test_un_limit_anidado_se_atraviesa_entero():
+    interior = {"Node Type": "Nested Loop", "Parent Relationship": "Outer", "Total Cost": 1250353.0}
+    medio = {"Node Type": "Limit", "Parent Relationship": "Outer", "Total Cost": 0.13, "Plans": [interior]}
+    assert _plan_total_cost([{"Plan": {"Node Type": "Limit", "Total Cost": 0.13, "Plans": [medio]}}]) == 1250353.0
+
+
+@pytest.mark.parametrize("hijos", [
+    [{"Node Type": "Seq Scan", "Total Cost": 5}],  # sin Parent Relationship
+    [{"Parent Relationship": "InitPlan", "Total Cost": 5}],  # sin Outer
+    [{"Parent Relationship": "Outer", "Total Cost": 5}, {"Parent Relationship": "Outer", "Total Cost": 6}],
+    [{"Parent Relationship": "Outer", "Total Cost": 5}, {"Parent Relationship": "InitPlan", "Total Cost": "x"}],
+])
+def test_un_limit_con_hijos_raros_rechaza(hijos):
+    with pytest.raises(ValueError):
+        _plan_total_cost([{"Plan": {"Node Type": "Limit", "Total Cost": 1, "Plans": hijos}}])
 
 
 def test_un_limit_sin_hijos_se_lee_tal_cual():

@@ -102,20 +102,35 @@ def _plan_total_cost(raw_plan: Any) -> float:
     El cortafuegos siempre añade LIMIT, y Postgres prorratea el costo de un nodo Limit según las
     filas que espera leer: un producto cartesiano con un filtro que casi nada cumple estima poco en
     la raíz, aunque tenga que recorrerlo entero para devolver 0 filas. Por eso, si la raíz es Limit,
-    se mide su hijo: el trabajo si el LIMIT no corta antes. Es más conservador (un SELECT * sin
-    filtro sobre una tabla grande también cuenta entero), pero no se deja evadir con un filtro.
+    se mide su hijo: el trabajo si el LIMIT no corta antes. Se baja solo por el hijo "Outer" (un
+    InitPlan, p. ej. una subconsulta escalar, cuelga del mismo Limit y va listado antes) y se suman
+    los demás hijos de cada Limit atravesado. Es conservador: un SELECT sin filtro sobre una tabla
+    grande cuenta entero, y un LIMIT propio dentro de una subconsulta tampoco rebaja el costo. Sigue
+    siendo una estimación del planificador: el LIMIT del cortafuegos no la rebaja, pero una mala
+    estimación de filas puede quedarse corta.
 
     psycopg2 suele devolver la columna json ya decodificada (lista); se acepta también texto.
     Un plan con otra forma lanza ValueError: quien llama decide (aquí, rechazar la consulta).
     """
     plan = json.loads(raw_plan) if isinstance(raw_plan, (str, bytes)) else raw_plan
     try:
-        node = plan[0]["Plan"]
+        root = node = plan[0]["Plan"]
+        extra = 0.0
         while node.get("Node Type") == "Limit" and node.get("Plans"):
-            node = node["Plans"][0]
-        cost = node["Total Cost"]
+            children = node["Plans"]
+            outer = [c for c in children if c.get("Parent Relationship") == "Outer"]
+            if len(outer) != 1:
+                raise ValueError("Limit sin un único hijo Outer")
+            extra += sum(_node_cost(c) for c in children if c is not outer[0])
+            node = outer[0]
+        cost = _node_cost(node) + extra
+        return max(cost, _node_cost(root))
     except (IndexError, KeyError, TypeError, AttributeError) as exc:
         raise ValueError(f"plan de EXPLAIN inesperado: {type(plan).__name__}") from exc
+
+
+def _node_cost(node: dict) -> float:
+    cost = node["Total Cost"]
     if isinstance(cost, bool) or not isinstance(cost, (int, float)) or math.isnan(cost):
         raise ValueError(f"costo de EXPLAIN no numérico: {cost!r}")
     return float(cost)

@@ -102,6 +102,23 @@ def test_un_filtro_selectivo_no_evade_el_tope_por_el_limit(pg, monkeypatch):
     assert info.value.estimated_cost > 1_000_000
 
 
+def test_una_subconsulta_escalar_no_esconde_el_cartesiano(pg, monkeypatch):
+    # Con una subconsulta escalar, PostgreSQL cuelga un InitPlan del Limit y lo lista primero.
+    t = pg["tbl"]
+    sql = validate_and_prepare(
+        f"SELECT a.id, (SELECT max(id) FROM {t}) AS m FROM {t} a, {t} b WHERE a.id + b.id = -1",
+        100, allowed_tables={t},
+    )
+    with db._engine.connect() as conn:
+        raiz = conn.execute(text("EXPLAIN (FORMAT JSON) " + sql)).scalar()[0]["Plan"]
+    assert raiz["Node Type"] == "Limit"
+    assert raiz["Plans"][0]["Parent Relationship"] == "InitPlan"
+    monkeypatch.setattr(settings, "max_query_cost", 1000)
+    with pytest.raises(QueryTooExpensiveError) as info:
+        execute_select(sql)
+    assert info.value.estimated_cost > 1_000_000
+
+
 def test_por_el_camino_real_una_lectura_con_filtro_pasa(pg, monkeypatch):
     sql = validate_and_prepare(f"SELECT id FROM {pg['tbl']} WHERE id = 5", 100, allowed_tables={pg["tbl"]})
     monkeypatch.setattr(settings, "max_query_cost", 1000)
