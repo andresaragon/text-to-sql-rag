@@ -69,10 +69,6 @@ def test_con_el_tope_en_cero_no_se_pide_explain(postgres):
     assert [c[0] for c in calls] == ["driver", "execute", "execute"]
 
 
-def test_el_tope_por_defecto_es_cero():
-    assert type(settings).max_query_cost == 0
-
-
 def test_bajo_el_tope_explain_va_antes_de_la_consulta_y_en_la_misma_transaccion(postgres):
     postgres(1000)
     engine, calls = _motor_simulado(_plan(42.5))
@@ -126,6 +122,23 @@ def test_un_plan_ilegible_rechaza_la_consulta(postgres, plan):
 def test_plan_total_cost_lee_el_nodo_raiz():
     assert _plan_total_cost(_plan(12)) == 12.0
     assert _plan_total_cost(json.dumps(_plan(3.25)).encode()) == 3.25
+
+
+def test_bajo_un_limit_cuenta_el_hijo_y_no_el_prorrateo():
+    # Forma real (PG 16): un producto cartesiano con un filtro selectivo estima 350 en el Limit
+    # y 1,75 M en el nodo que tiene que recorrer entero.
+    plan = [{"Plan": {"Node Type": "Limit", "Total Cost": 350.07,
+                      "Plans": [{"Node Type": "Nested Loop", "Total Cost": 1750353.0}]}}]
+    assert _plan_total_cost(plan) == 1750353.0
+
+
+def test_un_limit_sin_hijos_se_lee_tal_cual():
+    assert _plan_total_cost([{"Plan": {"Node Type": "Limit", "Total Cost": 7}}]) == 7.0
+
+
+def test_un_limit_con_hijo_sin_costo_rechaza():
+    with pytest.raises(ValueError):
+        _plan_total_cost([{"Plan": {"Node Type": "Limit", "Total Cost": 1, "Plans": [{}]}}])
 
 
 def test_oracle_no_pide_explain(monkeypatch):

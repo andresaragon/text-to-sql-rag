@@ -97,15 +97,24 @@ class QueryTooExpensiveError(Exception):
 
 
 def _plan_total_cost(raw_plan: Any) -> float:
-    """Lee 'Total Cost' del nodo raíz de EXPLAIN (FORMAT JSON).
+    """Costo total estimado de EXPLAIN (FORMAT JSON), sin el prorrateo del LIMIT de la raíz.
+
+    El cortafuegos siempre añade LIMIT, y Postgres prorratea el costo de un nodo Limit según las
+    filas que espera leer: un producto cartesiano con un filtro que casi nada cumple estima poco en
+    la raíz, aunque tenga que recorrerlo entero para devolver 0 filas. Por eso, si la raíz es Limit,
+    se mide su hijo: el trabajo si el LIMIT no corta antes. Es más conservador (un SELECT * sin
+    filtro sobre una tabla grande también cuenta entero), pero no se deja evadir con un filtro.
 
     psycopg2 suele devolver la columna json ya decodificada (lista); se acepta también texto.
     Un plan con otra forma lanza ValueError: quien llama decide (aquí, rechazar la consulta).
     """
     plan = json.loads(raw_plan) if isinstance(raw_plan, (str, bytes)) else raw_plan
     try:
-        cost = plan[0]["Plan"]["Total Cost"]
-    except (IndexError, KeyError, TypeError) as exc:
+        node = plan[0]["Plan"]
+        while node.get("Node Type") == "Limit" and node.get("Plans"):
+            node = node["Plans"][0]
+        cost = node["Total Cost"]
+    except (IndexError, KeyError, TypeError, AttributeError) as exc:
         raise ValueError(f"plan de EXPLAIN inesperado: {type(plan).__name__}") from exc
     if isinstance(cost, bool) or not isinstance(cost, (int, float)) or math.isnan(cost):
         raise ValueError(f"costo de EXPLAIN no numérico: {cost!r}")
@@ -278,9 +287,11 @@ def execute_select(sql: str) -> list[dict]:
                 {"timeout_ms": settings.query_timeout_seconds * 1000},
             )
             if settings.max_query_cost > 0:
-                # EXPLAIN sin ANALYZE solo planifica: no ejecuta la consulta. Corre en la misma
-                # transacción de solo lectura y bajo el mismo statement_timeout. El SQL ya pasó el
-                # cortafuegos (un único SELECT), así que anteponer EXPLAIN no abre otra sentencia.
+                # EXPLAIN sin ANALYZE no ejecuta la consulta (sí puede plegar expresiones constantes
+                # al planificar). Corre en la misma transacción de solo lectura; statement_timeout vale
+                # por sentencia, así que el peor caso es ~2 x QUERY_TIMEOUT_SECONDS (EXPLAIN + consulta).
+                # El SQL ya pasó el cortafuegos (un único SELECT), así que anteponer EXPLAIN no abre
+                # otra sentencia.
                 raw_plan = conn.execute(text("EXPLAIN (FORMAT JSON) " + sql)).scalar()
                 try:
                     cost = _plan_total_cost(raw_plan)
