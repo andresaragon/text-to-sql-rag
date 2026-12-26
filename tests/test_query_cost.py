@@ -148,6 +148,26 @@ def test_un_limit_anidado_se_atraviesa_entero():
     assert _plan_total_cost([{"Plan": {"Node Type": "Limit", "Total Cost": 0.13, "Plans": [medio]}}]) == 1250353.0
 
 
+def test_un_limit_interior_no_rebaja_el_costo():
+    # Forma real (PG 16): LIMIT propio en una subconsulta bajo un Subquery Scan.
+    plan = [{"Plan": {"Node Type": "Limit", "Total Cost": 35.13, "Plans": [
+        {"Node Type": "Subquery Scan", "Parent Relationship": "Outer", "Total Cost": 35.13, "Plans": [
+            {"Node Type": "Limit", "Parent Relationship": "Subquery", "Total Cost": 35.01, "Plans": [
+                {"Node Type": "Nested Loop", "Parent Relationship": "Outer", "Total Cost": 1750353.0},
+            ]},
+        ]},
+    ]}}]
+    assert _plan_total_cost(plan) == 1750353.0
+
+
+def test_un_costo_ilegible_en_un_nodo_profundo_rechaza():
+    plan = [{"Plan": {"Node Type": "Hash Join", "Total Cost": 10, "Plans": [
+        {"Node Type": "Hash", "Total Cost": 5, "Plans": [{"Node Type": "Seq Scan", "Total Cost": None}]},
+    ]}}]
+    with pytest.raises(ValueError):
+        _plan_total_cost(plan)
+
+
 @pytest.mark.parametrize("hijos", [
     [{"Node Type": "Seq Scan", "Total Cost": 5}],  # sin Parent Relationship
     [{"Parent Relationship": "InitPlan", "Total Cost": 5}],  # sin Outer

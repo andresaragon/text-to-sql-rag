@@ -104,10 +104,12 @@ def _plan_total_cost(raw_plan: Any) -> float:
     la raíz, aunque tenga que recorrerlo entero para devolver 0 filas. Por eso, si la raíz es Limit,
     se mide su hijo: el trabajo si el LIMIT no corta antes. Se baja solo por el hijo "Outer" (un
     InitPlan, p. ej. una subconsulta escalar, cuelga del mismo Limit y va listado antes) y se suman
-    los demás hijos de cada Limit atravesado. Es conservador: un SELECT sin filtro sobre una tabla
-    grande cuenta entero, y un LIMIT propio dentro de una subconsulta tampoco rebaja el costo. Sigue
-    siendo una estimación del planificador: el LIMIT del cortafuegos no la rebaja, pero una mala
-    estimación de filas puede quedarse corta.
+    los demás hijos de cada Limit atravesado. Además se toma el mayor costo de cualquier nodo del
+    árbol: un Limit interior (subconsulta, CTE materializada, rama de UNION) también prorratea, pero
+    el nodo que tiene debajo no. Es conservador: un SELECT sin filtro sobre una tabla grande cuenta
+    entero, y un top-N en una subconsulta sobre una tabla grande también. Sigue siendo una
+    estimación del planificador: ningún LIMIT la rebaja, pero una mala estimación de filas puede
+    quedarse corta.
 
     psycopg2 suele devolver la columna json ya decodificada (lista); se acepta también texto.
     Un plan con otra forma lanza ValueError: quien llama decide (aquí, rechazar la consulta).
@@ -124,9 +126,19 @@ def _plan_total_cost(raw_plan: Any) -> float:
             extra += sum(_node_cost(c) for c in children if c is not outer[0])
             node = outer[0]
         cost = _node_cost(node) + extra
-        return max(cost, _node_cost(root))
+        return max(cost, _max_node_cost(root))
     except (IndexError, KeyError, TypeError, AttributeError) as exc:
         raise ValueError(f"plan de EXPLAIN inesperado: {type(plan).__name__}") from exc
+
+
+def _max_node_cost(node: dict) -> float:
+    """Mayor 'Total Cost' de un nodo y todos sus descendientes (cualquier costo ilegible: ValueError)."""
+    pending, best = [node], 0.0
+    while pending:
+        current = pending.pop()
+        best = max(best, _node_cost(current))
+        pending.extend(current.get("Plans") or [])
+    return best
 
 
 def _node_cost(node: dict) -> float:

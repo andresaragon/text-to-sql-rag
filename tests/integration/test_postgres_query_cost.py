@@ -119,6 +119,20 @@ def test_una_subconsulta_escalar_no_esconde_el_cartesiano(pg, monkeypatch):
     assert info.value.estimated_cost > 1_000_000
 
 
+@pytest.mark.parametrize("forma", [
+    "SELECT * FROM (SELECT a.id FROM {t} a, {t} b WHERE a.id + b.id = -1 LIMIT 10) AS s WHERE s.id > 0",
+    "WITH c AS MATERIALIZED (SELECT a.id FROM {t} a, {t} b WHERE a.id + b.id = -1 LIMIT 10) SELECT * FROM c",
+    ("(SELECT a.id FROM {t} a, {t} b WHERE a.id + b.id = -1 LIMIT 10) UNION ALL "
+     "(SELECT a.id FROM {t} a, {t} b WHERE a.id + b.id = -2 LIMIT 10)"),
+])
+def test_un_limit_interior_no_evade_el_tope(pg, monkeypatch, forma):
+    sql = validate_and_prepare(forma.format(t=pg["tbl"]), 100, allowed_tables={pg["tbl"], "c", "s"})
+    monkeypatch.setattr(settings, "max_query_cost", 1000)
+    with pytest.raises(QueryTooExpensiveError) as info:
+        execute_select(sql)
+    assert info.value.estimated_cost > 1_000_000
+
+
 def test_por_el_camino_real_una_lectura_con_filtro_pasa(pg, monkeypatch):
     sql = validate_and_prepare(f"SELECT id FROM {pg['tbl']} WHERE id = 5", 100, allowed_tables={pg["tbl"]})
     monkeypatch.setattr(settings, "max_query_cost", 1000)
