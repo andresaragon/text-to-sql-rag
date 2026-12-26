@@ -91,6 +91,9 @@ et, removida de la API interna de CPython
   propio engine de SQLAlchemy (separado del de db.py) porque su caso
   de uso es distinto: una query fija y controlada por mí, no SQL
   arbitrario del LLM — por eso tampoco le apliqué statement_timeout.
+  *Actualización (16-dic-2026, PR #32):* ya lo tiene. La búsqueda corre con
+  `SET LOCAL statement_timeout` (`RETRIEVAL_TIMEOUT_SECONDS`, 5 s por defecto)
+  y, si se agota, `/query` responde 504.
 
 - Alternativas consideradas y por qué las descarté:
   Empecé con top_k=3, pero un script exploratorio con 4 preguntas
@@ -365,9 +368,10 @@ indexar.
 No probé el sistema bajo concurrencia real: `index_schema.py` borra y
 reindexa todo sin locks, pensado para un solo desarrollador corriéndolo
 localmente, no para múltiples procesos reindexando a la vez.
-`retrieval.py` tampoco tiene `statement_timeout` propio (a diferencia
-de `db.py`) porque asumí que su query es fija y controlada por mí, pero
-no medí qué pasa si el esquema indexado crece mucho. Tampoco validé el
+`retrieval.py` no tuvo `statement_timeout` propio hasta el PR #32
+(16-dic-2026): asumí que su query era fija y controlada por mí. Ahora
+tiene su tope (`RETRIEVAL_TIMEOUT_SECONDS`), pero sigo sin medir qué pasa
+con su latencia si el esquema indexado crece mucho. Tampoco validé el
 sistema contra un esquema con más de 4 tablas ni contra preguntas fuera
 del dominio de facturación/cobranza — no sé qué tan bien generalizaría
 el prompt template sin ajustes.

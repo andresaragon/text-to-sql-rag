@@ -1,8 +1,11 @@
 """
 Maneja la conexión a PostgreSQL y Oracle, y la ejecución segura de queries,
-incluyendo timeout de ejecución (settings.query_timeout_seconds).
+incluyendo timeout de ejecución (settings.query_timeout_seconds) y, en Postgres, un tope
+opcional del costo estimado por EXPLAIN (settings.max_query_cost).
 """
 
+import json
+import math
 import re
 import time
 from typing import Any
@@ -79,6 +82,34 @@ class QueryExecutionError(Exception):
 
 class DatabaseUnavailableError(Exception):
     """Postgres u Oracle no responde, cortó la conexión o no acepta más conexiones."""
+
+
+class QueryTooExpensiveError(Exception):
+    """El costo estimado por EXPLAIN supera settings.max_query_cost; la consulta no se ejecutó."""
+
+    def __init__(self, estimated_cost: float, max_cost: float) -> None:
+        self.estimated_cost = estimated_cost
+        self.max_cost = max_cost
+        super().__init__(
+            f"La consulta es demasiado costosa (costo estimado {estimated_cost:.0f}, "
+            f"máximo {max_cost:.0f}); intenta ser más específico."
+        )
+
+
+def _plan_total_cost(raw_plan: Any) -> float:
+    """Lee 'Total Cost' del nodo raíz de EXPLAIN (FORMAT JSON).
+
+    psycopg2 suele devolver la columna json ya decodificada (lista); se acepta también texto.
+    Un plan con otra forma lanza ValueError: quien llama decide (aquí, rechazar la consulta).
+    """
+    plan = json.loads(raw_plan) if isinstance(raw_plan, (str, bytes)) else raw_plan
+    try:
+        cost = plan[0]["Plan"]["Total Cost"]
+    except (IndexError, KeyError, TypeError) as exc:
+        raise ValueError(f"plan de EXPLAIN inesperado: {type(plan).__name__}") from exc
+    if isinstance(cost, bool) or not isinstance(cost, (int, float)) or math.isnan(cost):
+        raise ValueError(f"costo de EXPLAIN no numérico: {cost!r}")
+    return float(cost)
 
 
 def _target_engine() -> Engine:
@@ -246,6 +277,20 @@ def execute_select(sql: str) -> list[dict]:
                 text("SET LOCAL statement_timeout = :timeout_ms"),
                 {"timeout_ms": settings.query_timeout_seconds * 1000},
             )
+            if settings.max_query_cost > 0:
+                # EXPLAIN sin ANALYZE solo planifica: no ejecuta la consulta. Corre en la misma
+                # transacción de solo lectura y bajo el mismo statement_timeout. El SQL ya pasó el
+                # cortafuegos (un único SELECT), así que anteponer EXPLAIN no abre otra sentencia.
+                raw_plan = conn.execute(text("EXPLAIN (FORMAT JSON) " + sql)).scalar()
+                try:
+                    cost = _plan_total_cost(raw_plan)
+                except ValueError as exc:
+                    # Sin costo legible no se puede aplicar el tope: se rechaza (falla cerrado).
+                    raise QueryExecutionError(
+                        "No se pudo estimar el costo de la consulta."
+                    ) from exc
+                if cost > settings.max_query_cost:
+                    raise QueryTooExpensiveError(cost, settings.max_query_cost)
             result = conn.execute(text(sql))
             return [dict(row) for row in result.mappings()]
     except OperationalError as exc:

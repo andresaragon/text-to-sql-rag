@@ -23,6 +23,9 @@ class Settings:
     query_timeout_seconds: int = int(os.getenv("QUERY_TIMEOUT_SECONDS", "5"))
     # Tope de la búsqueda de esquema en schema_embeddings (statement_timeout de Postgres).
     retrieval_timeout_seconds: float = float(os.getenv("RETRIEVAL_TIMEOUT_SECONDS", "5"))
+    # Tope del costo estimado por EXPLAIN (unidades del planificador de Postgres) antes de ejecutar
+    # el SQL generado. 0 desactiva la comprobación. Solo Postgres.
+    max_query_cost: float = float(os.getenv("MAX_QUERY_COST", "0"))
     max_question_chars: int = int(os.getenv("MAX_QUESTION_CHARS", "500"))
     allowed_schema: str = os.getenv("ALLOWED_SCHEMA", "public")
     _target_dialect: str = os.getenv("TARGET_DIALECT", "postgres")

@@ -270,6 +270,7 @@ The application is configured using environment variables (or a `.env` file):
 | `ALLOWED_SCHEMA` | `public` | Only schema allowed for schema-qualified table names (`schema.table`); unqualified names are not affected. Case-insensitive. |
 | `TARGET_DIALECT` | `postgres` | SQL dialect used by the firewall and execution engine: `postgres` or `oracle` (case-insensitive). When set to `oracle`, queries are validated with Oracle-specific AST rules and executed in read-only sessions with `call_timeout` against `TARGET_DATABASE_URL`. See [docs/oracle-firewall.md](docs/oracle-firewall.md). |
 | `QUERY_TIMEOUT_SECONDS` | `5` | Query execution timeout in seconds (enforced via `statement_timeout` on PostgreSQL and `call_timeout` on Oracle). |
+| `MAX_QUERY_COST` | `0` | Opt-in, PostgreSQL only. `0` = off. When `> 0`, `execute_select` runs `EXPLAIN (FORMAT JSON)` (plan only, the query is not executed) in the same read-only transaction and rejects the query with 400, without running it, if the planner's estimated total cost is above this value. An unreadable plan also rejects (fail-closed). Units are the planner's, not milliseconds: on a 10,000-row table a full scan estimates ~189 and a cartesian self-join ~1.5 M. Ignored with `TARGET_DIALECT=oracle`. |
 | `RETRIEVAL_TIMEOUT_SECONDS` | `5` | Timeout for the schema search over `schema_embeddings`, in seconds (`statement_timeout` on PostgreSQL). If it fires, `/query` returns 504. |
 | `SCHEMA_CHECK_INTERVAL_SECONDS` | `0` | Opt-in. `0` = off. When `> 0`, `/query` checks at most once per interval whether `schema_embeddings` was reindexed (`count(*)` + `max(id)`) and, if so, clears the retrieval cache, so answers do not go stale until Uvicorn restarts. Never raises: if the check fails it does nothing. Each worker checks on its own. |
 | `FUNCTION_POLICY` | `denylist` | `denylist` (default, unchanged) or `allowlist`. With `allowlist` the firewall only accepts the functions in `ALLOWED_FUNCTIONS` (`app/core/safety.py`) plus `ALLOWED_FUNCTIONS_EXTRA`; the denylist still runs first. Any other value rejects every query (fail-closed). |
@@ -326,8 +327,8 @@ Full technical deliberations and trade-offs are documented in [`NOTES.md`](./NOT
 
 1. **Foreign Key Graph Retrieval (Structural + Semantic Hybrid):**
    Pure semantic similarity fails when queries require multi-hop joins across tables with unrelated names. A production RAG system must query `information_schema.key_column_usage` to traverse the foreign-key graph and inject the explicit join path (`invoices.customer_id → customers.customer_id`) into the prompt.
-2. **`EXPLAIN ANALYZE` Cost Validation:**
-   LLMs generate plausible text, not optimal execution plans. Integrating an automated `EXPLAIN (FORMAT JSON)` pre-flight step allows rejecting queries whose estimated cost exceeds a strict budget before actual execution.
+2. **`EXPLAIN` Cost Validation (implemented for PostgreSQL, opt-in via `MAX_QUERY_COST`):**
+   LLMs generate plausible text, not optimal execution plans. An `EXPLAIN (FORMAT JSON)` pre-flight step rejects queries whose estimated cost exceeds a budget before actual execution. It uses plain `EXPLAIN`, never `EXPLAIN ANALYZE`, which would run the query. Still open: a budget calibrated on real traffic, and Oracle (`EXPLAIN PLAN` writes to `PLAN_TABLE`, which a read-only session cannot do).
 3. **FK Index Enforcement:**
    PostgreSQL does not automatically index foreign keys. Automated schema audits ensure indexes exist on joined columns to prevent table locks and slow joins under LLM load.
 
