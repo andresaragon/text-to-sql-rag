@@ -108,8 +108,9 @@ def _plan_total_cost(raw_plan: Any) -> float:
     árbol: un Limit interior (subconsulta, CTE materializada, rama de UNION) también prorratea, pero
     el nodo que tiene debajo no. Es conservador: un SELECT sin filtro sobre una tabla grande cuenta
     entero, y un top-N en una subconsulta sobre una tabla grande también. Sigue siendo una
-    estimación del planificador: ningún LIMIT la rebaja, pero una mala estimación de filas puede
-    quedarse corta.
+    estimación del planificador: ningún LIMIT la deja por debajo de una ejecución completa del nodo
+    que tiene debajo (en una subconsulta correlacionada o un LATERAL cuenta una vez, no por fila), y
+    una mala estimación de filas puede quedarse corta.
 
     psycopg2 suele devolver la columna json ya decodificada (lista); se acepta también texto.
     Un plan con otra forma lanza ValueError: quien llama decide (aquí, rechazar la consulta).
